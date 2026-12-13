@@ -2,6 +2,13 @@
 
 All notable user-facing changes to `scb-check` are documented here.
 
+## [Unreleased]
+
+### Added
+
+- Added the `rules` config table for per-rule `enabled`, `severity`, and
+  `min-matches-per-file` settings on ast-grep and structural rules.
+
 ## [0.2.0] - 2026-05-19
 
 This release summarizes changes since `v0.1.0`.

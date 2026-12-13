@@ -44,7 +44,7 @@ CLI (`cli.py` / `commands/`)
     ├─ detect clone blocks from parser-native trees
     ├─ run bundled and extra Python `ast-grep` rules through `sg`
     ├─ run structural rules over `ProjectIR`
-    ├─ apply source ignores, boundary suppression, severity, and thresholds
+    ├─ apply `rules` config settings, source ignores, boundary suppression, severity, and thresholds
     └─ build sorted `Flags`
            │
            ├─ `compute_report()` for JSON scores

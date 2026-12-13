@@ -6,6 +6,7 @@ import pytest
 
 from scb_check.config import ConfigError
 from scb_check.config import load_config
+from scb_check.rules.settings import RuleSettings
 
 
 def test_prefers_scb_toml(tmp_path: Path) -> None:
@@ -211,6 +212,57 @@ def test_rejects_invalid_low_use_short_function_settings(tmp_path: Path) -> None
     )
 
     with pytest.raises(ConfigError, match="max-call-sites must be >= 1"):
+        load_config(config_file, tmp_path)
+
+
+def test_reads_rule_settings(tmp_path: Path) -> None:
+    """Per-rule settings are read from the `rules` table."""
+    config_file = tmp_path / "scb-check.toml"
+    config_file.write_text(
+        "\n".join(
+            [
+                "[rules]",
+                'type-probe-ladder = { severity = "warning" }',
+                "except-return-static-sentinel = { min-matches-per-file = 1 }",
+                "trivial-wrapper = { enabled = false }",
+            ],
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    config = load_config(config_file, tmp_path)
+
+    assert config.rules == {
+        "type-probe-ladder": RuleSettings(severity="warning"),
+        "except-return-static-sentinel": RuleSettings(min_matches_per_file=1),
+        "trivial-wrapper": RuleSettings(enabled=False),
+    }
+
+
+@pytest.mark.parametrize(
+    ("rules_table", "message"),
+    [
+        ('trivial-wrapper = "off"', "rules.trivial-wrapper must be a table"),
+        ("trivial-wrapper = { loud = true }", "unknown rules.trivial-wrapper key"),
+        ('trivial-wrapper = { enabled = "no" }', "enabled must be a boolean"),
+        ('trivial-wrapper = { severity = "loud" }', "severity must be one of"),
+        (
+            "trivial-wrapper = { min-matches-per-file = 0 }",
+            "min-matches-per-file must be >= 1",
+        ),
+    ],
+)
+def test_rejects_invalid_rule_settings(
+    tmp_path: Path,
+    rules_table: str,
+    message: str,
+) -> None:
+    """Invalid per-rule settings raise ConfigError."""
+    config_file = tmp_path / "scb-check.toml"
+    config_file.write_text(f"[rules]\n{rules_table}\n", encoding="utf-8")
+
+    with pytest.raises(ConfigError, match=message):
         load_config(config_file, tmp_path)
 
 

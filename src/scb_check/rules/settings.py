@@ -1,8 +1,10 @@
-"""Configuration records for structural rules."""
+"""Configuration records for rules."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+
+from scb_check.resources import RuleSeverity
 
 
 @dataclass(frozen=True, slots=True)
@@ -16,3 +18,12 @@ class LowUseShortFunctionSettings:
     max_inline_caller_complexity: int = 10
     max_inline_caller_cognitive_complexity: int = 10
     max_inline_call_nesting: int = 3
+
+
+@dataclass(frozen=True, slots=True)
+class RuleSettings:
+    """Per-rule overrides from the `rules` config table."""
+
+    enabled: bool = True
+    severity: RuleSeverity | None = None
+    min_matches_per_file: int | None = None

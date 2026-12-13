@@ -47,7 +47,7 @@ Implemented analysis paths:
 
 1. Add or update YAML under `src/scb_check/resources/slop_rules/`.
 2. Use a unique rule ID across both `ast-grep` and structural rules.
-3. Set severity and any `min_file_count` metadata deliberately.
+3. Set severity and any `min_file_count` metadata deliberately. `min_file_count` is the number of matches a single file needs before any are reported. Users can override both, and turn the rule off, through the `rules` config table.
 4. Add behavioral tests that exercise `pipeline.run_sg` through monkeypatching rather than invoking `sg`.
 5. Update README or docs if the rule changes user-facing behavior or scoring expectations.
 

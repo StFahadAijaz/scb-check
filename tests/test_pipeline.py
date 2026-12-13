@@ -6,11 +6,13 @@ from textwrap import dedent
 import pytest
 
 from scb_check.config import Config
+from scb_check.config import ConfigError
 from scb_check.models import AstGrepHit
 from scb_check.pipeline import IgnoreDirectiveError
 from scb_check.pipeline import analyze
 from scb_check.pipeline import analyze_files
 from scb_check.rules.low_use_short_function import LowUseShortFunctionSettings
+from scb_check.rules.settings import RuleSettings
 
 
 def test_analysis_scans_non_python_but_runs_python_sg_only(
@@ -89,6 +91,134 @@ def test_low_use_short_function_is_opt_in(tmp_path: Path) -> None:
     assert tuple(
         finding.rule_id for finding in enabled_result.flags.findings.structural_findings
     ) == ("low-use-short-function",)
+
+
+def test_rule_severity_setting_reports_info_rule(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """A severity setting reports a rule that is hidden as `info` by default."""
+    source_file = _write_source(tmp_path, "sample.py", "value = 1")
+    monkeypatch.setattr(
+        "scb_check.pipeline.run_sg",
+        lambda files, rules_path: (_ast_hit(source_file, 1, "type-probe-ladder"),),
+    )
+
+    default_result = analyze_files((source_file,))
+    configured_result = analyze_files(
+        (source_file,),
+        rules={"type-probe-ladder": RuleSettings(severity="warning")},
+    )
+
+    assert default_result.flags.findings.ast_grep_hits == ()
+    assert tuple(
+        hit.rule_id for hit in configured_result.flags.findings.ast_grep_hits
+    ) == ("type-probe-ladder",)
+
+
+def test_rule_min_matches_setting_reports_single_match(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """A `min-matches-per-file` setting lowers the rule's built-in threshold."""
+    source_file = _write_source(tmp_path, "sample.py", "value = 1")
+    monkeypatch.setattr(
+        "scb_check.pipeline.run_sg",
+        lambda files, rules_path: (
+            _ast_hit(source_file, 1, "except-return-static-sentinel"),
+        ),
+    )
+
+    default_result = analyze_files((source_file,))
+    configured_result = analyze_files(
+        (source_file,),
+        rules={"except-return-static-sentinel": RuleSettings(min_matches_per_file=1)},
+    )
+
+    assert default_result.flags.findings.ast_grep_hits == ()
+    assert tuple(
+        hit.rule_id for hit in configured_result.flags.findings.ast_grep_hits
+    ) == ("except-return-static-sentinel",)
+
+
+def test_disabled_rules_report_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Disabled structural and ast-grep rules report no findings."""
+    source_file = _write_source(
+        tmp_path,
+        "sample.py",
+        """
+        def trivial(value):
+            return value
+        """,
+    )
+    monkeypatch.setattr(
+        "scb_check.pipeline.run_sg",
+        lambda files, rules_path: (_ast_hit(source_file, 2, "unnecessary-elif"),),
+    )
+
+    result = analyze_files(
+        (source_file,),
+        rules={
+            "trivial-wrapper": RuleSettings(enabled=False),
+            "unnecessary-elif": RuleSettings(enabled=False),
+        },
+    )
+
+    assert result.flags.findings.structural_findings == ()
+    assert result.flags.findings.ast_grep_hits == ()
+
+
+def test_rule_severity_setting_changes_structural_finding(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """A severity setting applies to structural rule findings too."""
+    source_file = _write_source(
+        tmp_path,
+        "sample.py",
+        """
+        def trivial(value):
+            return value
+        """,
+    )
+    monkeypatch.setattr("scb_check.pipeline.run_sg", lambda files, rules_path: ())
+
+    result = analyze_files(
+        (source_file,),
+        rules={"trivial-wrapper": RuleSettings(severity="critical")},
+    )
+
+    assert tuple(
+        finding.severity.value
+        for finding in result.flags.findings.structural_findings
+    ) == ("critical",)
+
+
+@pytest.mark.parametrize(
+    ("rules", "message"),
+    [
+        ({"no-such-rule": RuleSettings()}, "unknown rule"),
+        (
+            {"trivial-wrapper": RuleSettings(min_matches_per_file=1)},
+            "only applies to ast-grep rules",
+        ),
+    ],
+)
+def test_rejects_rule_settings_the_rules_cannot_take(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    rules: dict[str, RuleSettings],
+    message: str,
+) -> None:
+    """Settings for unknown rules, or thresholds on structural rules, fail."""
+    source_file = _write_source(tmp_path, "sample.py", "value = 1")
+    monkeypatch.setattr("scb_check.pipeline.run_sg", lambda files, rules_path: ())
+
+    with pytest.raises(ConfigError, match=message):
+        analyze_files((source_file,), rules=rules)
 
 
 def test_include_all_extends_discovery_to_gitignored_files(tmp_path: Path) -> None:

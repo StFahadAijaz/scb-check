@@ -100,11 +100,21 @@ context = 2
 
 [tool.scb-check.low-use-short-function]
 enabled = true
+
+[tool.scb-check.rules]
+type-probe-ladder = { severity = "warning" }
+except-return-static-sentinel = { min-matches-per-file = 1 }
+trivial-wrapper = { enabled = false }
 ```
 
 - `exclude`: list of glob patterns to skip while discovering supported source files.
 - `context`: number of surrounding source lines to show around human-readable ast-grep, structural rule, and erosion findings.
 - `low-use-short-function`: opt-in budgets for the short low-use helper rule. Set `enabled = true` to enable it, then tune `max-call-sites`, `max-function-sloc`, `max-inline-caller-sloc`, `max-inline-caller-complexity`, `max-inline-caller-cognitive-complexity`, and `max-inline-call-nesting`.
+- `rules`: per-rule settings, keyed by ast-grep or structural rule ID. Each rule takes any of:
+  - `enabled`: `false` drops every finding of the rule. Defaults to `true`. `low-use-short-function` is still turned on in its own table.
+  - `severity`: `info`, `warning`, or `critical`. Ast-grep findings at `info` are dropped unless `--include-all` is used, so raising a rule to `warning` reports it.
+  - `min-matches-per-file`: ast-grep rules only. Overrides the rule's `min_file_count` metadata, which is the number of matches a file needs before any are reported. `1` reports every match.
+  - An unknown rule ID, or `min-matches-per-file` on a structural rule, exits `2`.
 
 Configured `exclude` patterns still apply when `--include-all` is used; only `.gitignore` file discovery is extended.
 

@@ -9,6 +9,10 @@ from pathlib import Path
 from typing import Any, cast
 
 from scb_check.rules.settings import LowUseShortFunctionSettings
+from scb_check.rules.settings import RuleSettings
+
+_RULE_SETTING_KEYS = frozenset({"enabled", "severity", "min-matches-per-file"})
+_RULE_SEVERITIES = ("info", "warning", "critical")
 
 
 @dataclass(frozen=True, slots=True)
@@ -21,6 +25,7 @@ class Config:
     low_use_short_function: LowUseShortFunctionSettings = field(
         default_factory=LowUseShortFunctionSettings,
     )
+    rules: dict[str, RuleSettings] = field(default_factory=dict)
 
 
 class ConfigError(ValueError):  # scbc ignore[empty-exception-subclass]
@@ -72,17 +77,22 @@ def _parse_config_file(path: Path) -> Config:
     payload = _load_toml(path)
 
     if path.name != "pyproject.toml":
-        exclude, context_lines, low_use_short_function = _scb_table(path, payload)
+        exclude, context_lines, low_use_short_function, rules = _scb_table(
+            path,
+            payload,
+        )
         return Config(
             exclude=exclude,
             base_dir=path.parent,
             context_lines=context_lines,
             low_use_short_function=low_use_short_function,
+            rules=rules,
         )
 
     exclude: tuple[str, ...] = ()
     context_lines = 1
     low_use_short_function = LowUseShortFunctionSettings()
+    rules: dict[str, RuleSettings] = {}
 
     tool = payload.get("tool")
     if isinstance(tool, dict):
@@ -90,7 +100,7 @@ def _parse_config_file(path: Path) -> Config:
         if raw_scb_check is not None:
             if not isinstance(raw_scb_check, dict):
                 raise ConfigError(f"{path}: [tool.scb-check] must be a table")
-            exclude, context_lines, low_use_short_function = _scb_table(
+            exclude, context_lines, low_use_short_function, rules = _scb_table(
                 path,
                 raw_scb_check,
             )
@@ -104,6 +114,7 @@ def _parse_config_file(path: Path) -> Config:
         base_dir=path.parent,
         context_lines=context_lines,
         low_use_short_function=low_use_short_function,
+        rules=rules,
     )
 
 
@@ -161,9 +172,19 @@ def _norm_pattern(raw_pattern: str) -> tuple[str, ...]:
 def _scb_table(
     path: Path,
     table: dict[str, Any],
-) -> tuple[tuple[str, ...], int, LowUseShortFunctionSettings]:
+) -> tuple[
+    tuple[str, ...],
+    int,
+    LowUseShortFunctionSettings,
+    dict[str, RuleSettings],
+]:
     # scbc boundary: validates scb-check TOML fields.
-    unknown = set(table) - {"exclude", "context", "low-use-short-function"}
+    unknown = set(table) - {
+        "exclude",
+        "context",
+        "low-use-short-function",
+        "rules",
+    }
     if unknown:
         raise ConfigError(f"{path}: unknown key: {min(unknown)}")
 
@@ -184,7 +205,9 @@ def _scb_table(
         table.get("low-use-short-function", {}),
     )
 
-    return tuple(exclude), context, low_use_short_function
+    rules = _rule_settings_by_id(path, table.get("rules", {}))
+
+    return tuple(exclude), context, low_use_short_function, rules
 
 
 def _low_use_short_function_settings(
@@ -256,8 +279,62 @@ def _low_use_short_function_settings(
     )
 
 
-def _enabled_setting(path: Path, table: dict[str, Any]) -> bool:
-    value = table.get("enabled", False)
+def _rule_settings_by_id(
+    path: Path,
+    value: object,  # scbc ignore[object-type-annotation]
+) -> dict[str, RuleSettings]:
+    if not isinstance(value, dict):
+        raise ConfigError(f"{path}: rules must be a table")
+    tables = cast("dict[str, Any]", value)
+    return {
+        rule_id: _rule_settings(path, rule_id, settings)
+        for rule_id, settings in tables.items()
+    }
+
+
+def _rule_settings(
+    path: Path,
+    rule_id: str,
+    value: object,  # scbc ignore[object-type-annotation]
+) -> RuleSettings:
+    if not isinstance(value, dict):
+        raise ConfigError(f"{path}: rules.{rule_id} must be a table")
+    settings = cast("dict[str, Any]", value)
+    unknown = set(settings) - _RULE_SETTING_KEYS
+    if unknown:
+        raise ConfigError(
+            f"{path}: unknown rules.{rule_id} key: {min(unknown)}",
+        )
+    severity = settings.get("severity")
+    if severity is not None and severity not in _RULE_SEVERITIES:
+        raise ConfigError(
+            f"{path}: rules.{rule_id}.severity must be one of "
+            "info, warning, critical",
+        )
+    return RuleSettings(
+        enabled=_enabled_setting(path, settings, default=True),
+        severity=severity,
+        min_matches_per_file=(
+            _min_int_setting(
+                path,
+                settings,
+                "min-matches-per-file",
+                1,
+                minimum=1,
+            )
+            if "min-matches-per-file" in settings
+            else None
+        ),
+    )
+
+
+def _enabled_setting(
+    path: Path,
+    table: dict[str, Any],
+    *,
+    default: bool = False,
+) -> bool:
+    value = table.get("enabled", default)
     if not isinstance(value, bool):
         raise ConfigError(f"{path}: enabled must be a boolean")
     return value

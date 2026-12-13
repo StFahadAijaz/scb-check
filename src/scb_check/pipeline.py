@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from collections import defaultdict
 from collections.abc import Callable
+from collections.abc import Mapping
 from dataclasses import dataclass
 from dataclasses import replace
 from pathlib import Path
@@ -14,6 +15,7 @@ from tree_sitter import Tree
 from scb_check.analysis.astgrep import run_sg
 from scb_check.analysis.clones import detect_clones
 from scb_check.config import Config
+from scb_check.config import ConfigError
 from scb_check.logging import get_logger
 from scb_check.models import AstGrepHit
 from scb_check.models import CloneBlock
@@ -29,6 +31,7 @@ from scb_check.resources import rules_file
 from scb_check.rules.registry import structural_rule_ids
 from scb_check.rules.runner import run_rules
 from scb_check.rules.settings import LowUseShortFunctionSettings
+from scb_check.rules.settings import RuleSettings
 from scb_check.tree_walking.directives import BoundaryDirective
 from scb_check.tree_walking.directives import IgnoreDirective
 from scb_check.tree_walking.directives import IgnoreDirectiveError
@@ -42,6 +45,7 @@ from scb_check.tree_walking.dispatch import (
 )
 from scb_check.tree_walking.models import Language
 from scb_check.tree_walking.models import RuleFinding
+from scb_check.tree_walking.models import Severity
 from scb_check.tree_walking.models import SymbolIR
 from scb_check.tree_walking.models import SymbolKind
 from scb_check.tree_walking.semantic import build_project
@@ -87,6 +91,15 @@ class Findings:
     syntax_by_language: tuple[LanguageSyntaxSummary, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class RuleRunOptions:
+    """User options that decide which rule findings run and are kept."""
+
+    rules: Mapping[str, RuleSettings]
+    include_all: bool
+    disable_sg: bool
+
+
 def analyze(
     path: Path,
     config: Config,
@@ -103,6 +116,7 @@ def analyze(
         include_all=include_all,
         disable_sg=disable_sg,
         low_use_short_function=config.low_use_short_function,
+        rules=config.rules,
     )
 
 
@@ -112,6 +126,7 @@ def analyze_files(
     include_all: bool = False,
     disable_sg: bool = False,
     low_use_short_function: LowUseShortFunctionSettings | None = None,
+    rules: Mapping[str, RuleSettings] | None = None,
 ) -> AnalysisResult:
     """Analyze an explicit tuple of supported source `files`."""
     findings = _collect_findings(
@@ -121,6 +136,7 @@ def analyze_files(
         low_use_short_function=(
             low_use_short_function or LowUseShortFunctionSettings()
         ),
+        rules=rules or {},
     )
     flags = _build_flags(findings)
     return AnalysisResult(
@@ -135,6 +151,7 @@ def _collect_findings(
     include_all: bool,
     disable_sg: bool,
     low_use_short_function: LowUseShortFunctionSettings,
+    rules: Mapping[str, RuleSettings],
 ) -> Findings:
     sources = _parse_sources(files)
     project = build_project(tuple(parsed.module for parsed in sources.parsed_files))
@@ -147,8 +164,11 @@ def _collect_findings(
         sources,
         functions,
         structural_findings,
-        include_all=include_all,
-        disable_sg=disable_sg,
+        RuleRunOptions(
+            rules=rules,
+            include_all=include_all,
+            disable_sg=disable_sg,
+        ),
     )
     return Findings(
         clones=detect_clones(sources.parsed_files),
@@ -239,17 +259,21 @@ def _run_and_filter_rules(
     sources: ParsedSources,
     functions: tuple[SymbolIR, ...],
     structural_findings: tuple[RuleFinding, ...],
-    *,
-    include_all: bool,
-    disable_sg: bool,
+    options: RuleRunOptions,
 ) -> tuple[tuple[AstGrepHit, ...], tuple[RuleFinding, ...]]:
     with rules_file() as rules_path:
+        _validate_rule_settings(options.rules, rules_path)
         ast_hits, thresholds = _run_ast_grep(
             sources,
             rules_path,
-            disable_sg=disable_sg,
+            options.rules,
+            disable_sg=options.disable_sg,
         )
-        if include_all:
+        structural_findings = _apply_structural_rule_settings(
+            structural_findings,
+            options.rules,
+        )
+        if options.include_all:
             return ast_hits, structural_findings
 
         python_source_by_file = _source_by_language(sources, Language.PYTHON)
@@ -283,6 +307,7 @@ def _run_and_filter_rules(
 def _run_ast_grep(
     sources: ParsedSources,
     rules_path: Path,
+    rules: Mapping[str, RuleSettings],
     *,
     disable_sg: bool,
 ) -> tuple[tuple[AstGrepHit, ...], dict[str, int]]:
@@ -290,13 +315,73 @@ def _run_ast_grep(
     if disable_sg or not python_files:
         return (), {}
 
-    thresholds = load_thresholds(rules_path)
-    rule_severities = load_rule_severities(rules_path)
+    thresholds = {
+        **load_thresholds(rules_path),
+        **{
+            rule_id: settings.min_matches_per_file
+            for rule_id, settings in rules.items()
+            if settings.min_matches_per_file is not None
+        },
+    }
+    rule_severities: dict[str, RuleSeverity] = {
+        **load_rule_severities(rules_path),
+        **{
+            rule_id: settings.severity
+            for rule_id, settings in rules.items()
+            if settings.severity is not None
+        },
+    }
     ast_hits = _with_ast_hit_severities(
         run_sg(python_files, rules_path),
         rule_severities,
     )
-    return ast_hits, thresholds
+    return (
+        tuple(
+            hit
+            for hit in ast_hits
+            if rules.get(hit.rule_id, RuleSettings()).enabled
+        ),
+        thresholds,
+    )
+
+
+def _validate_rule_settings(
+    rules: Mapping[str, RuleSettings],
+    rules_path: Path,
+) -> None:
+    unknown = set(rules) - _valid_rule_ids(rules_path)
+    if unknown:
+        raise ConfigError(f"unknown rule in `rules` config: `{min(unknown)}`")
+    structural_thresholds = {
+        rule_id
+        for rule_id, settings in rules.items()
+        if settings.min_matches_per_file is not None
+        and rule_id in structural_rule_ids()
+    }
+    if structural_thresholds:
+        raise ConfigError(
+            "`min-matches-per-file` only applies to ast-grep rules: "
+            f"`{min(structural_thresholds)}`",
+        )
+
+
+def _apply_structural_rule_settings(
+    findings: tuple[RuleFinding, ...],
+    rules: Mapping[str, RuleSettings],
+) -> tuple[RuleFinding, ...]:
+    configured: list[RuleFinding] = []
+    for finding in findings:
+        settings = rules.get(finding.rule_id, RuleSettings())
+        if not settings.enabled:
+            continue
+        configured.append(
+            finding
+            if settings.severity is None
+            else finding.model_copy(
+                update={"severity": Severity(settings.severity)},
+            ),
+        )
+    return tuple(configured)
 
 
 def _files_by_language(
