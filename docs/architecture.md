@@ -101,7 +101,7 @@ CLI (`cli.py` / `commands/`)
 - Supported scan targets are Python (`.py`, `.pyw`), Rust (`.rs`), JavaScript (`.js`, `.mjs`, `.cjs`), TypeScript (`.ts`), Zig (`.zig`), Haskell (`.hs`), and C++ (`.cpp`, `.cc`, `.cxx`, `.c++`, `.hpp`, `.hh`, `.hxx`).
 - `ast-grep`, structural rules, and source directives are Python-only until language-specific rule sets exist.
 - Parser-native data may live on parsed file artifacts for clone detection, but not in `ModuleIR`, `ProjectIR`, or structural rules.
-- `ast-grep` failure is non-fatal. `scb-check` tries a global `sg` binary first, then falls back to package-managed ast-grep executables next to Python if global `sg` is missing or fails. If no ast-grep binary succeeds, `OSError`, non-zero exits, or invalid JSON return no hits.
+- A missing `ast-grep` is non-fatal, but rejected rules are fatal. `scb-check` tries a global `sg` binary first, then falls back to package-managed ast-grep executables next to Python if global `sg` is missing or fails. If no binary can be started, or its JSON is invalid, there are no hits. If ast-grep starts but exits non-zero, or an extra rule file cannot be read, `scb-check check` exits `2`.
 - Source ignores and structural rules share one rule ID namespace, so `scbc ignore[...]` is never ambiguous.
 - Clone and erosion findings are not suppressible. `ast-grep` and structural findings are suppressible.
 - Immutable records cross module boundaries: frozen dataclasses and Pydantic models, with tuples instead of lists.

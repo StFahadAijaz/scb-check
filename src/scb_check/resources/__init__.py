@@ -53,28 +53,14 @@ def _env_rules() -> tuple[Path, ...]:
     return tuple(paths)
 
 
-def _extra_rules() -> tuple[Path, ...]:
-    candidates = _env_rules()
-
-    existing: list[Path] = []
-    seen: set[Path] = set()
-    for candidate in candidates:
-        resolved = candidate.resolve()
-        if resolved in seen or not resolved.is_file():
-            continue
-        seen.add(resolved)
-        existing.append(resolved)
-
-    return tuple(existing)
-
-
 def rule_texts() -> Iterator[tuple[str, str]]:
     """Yield bundled and environment-provided ast-grep rule text."""
     rules_dir = resources.files(_RULES_PACKAGE).joinpath(_RULES_DIR_NAME)
     for name in _rule_file_names():
         yield name, rules_dir.joinpath(name).read_text(encoding="utf-8")
 
-    for path in _extra_rules():
+    # A repeated path would load its rule IDs twice.
+    for path in dict.fromkeys(_env_rules()):
         yield path.name, path.read_text(encoding="utf-8")
 
 

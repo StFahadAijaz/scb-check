@@ -9,6 +9,12 @@ All notable user-facing changes to `scb-check` are documented here.
 - Added the `rules` config table for per-rule `enabled`, `severity`, and
   `min-matches-per-file` settings on ast-grep and structural rules.
 
+### Fixed
+
+- `check` now exits `2` when ast-grep rejects the rules, or when a file in
+  `SCB_CHECK_EXTRA_SLOP_RULES` is missing. Both used to skip rules and still
+  exit `0`.
+
 ## [0.2.0] - 2026-05-19
 
 This release summarizes changes since `v0.1.0`.
