@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Never
@@ -422,6 +423,52 @@ def test_check_missing_config(tmp_path: Path) -> None:
 
     assert result.exit_code == 2
     assert f"config path does not exist: {config_path}" in result.output
+
+
+def test_check_fails_when_ast_grep_rejects_the_rules(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Rules that ast-grep cannot run fail the check instead of passing it."""
+    (tmp_path / "clean.py").write_text("x = 1\n", encoding="utf-8")
+
+    def reject_rules(
+        command: tuple[str, ...],
+        **_kwargs: object,
+    ) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(
+            args=command,
+            returncode=8,
+            stdout="",
+            stderr="Error: Cannot parse rule",
+        )
+
+    monkeypatch.setattr(
+        "scb_check.analysis.astgrep.subprocess.run",
+        reject_rules,
+    )
+
+    result = CliRunner().invoke(main, ["check", str(tmp_path)])
+
+    assert result.exit_code == 2
+    assert "Error: Cannot parse rule" in result.output
+
+
+def test_check_fails_when_an_extra_rule_file_is_missing(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """A wrong path in the environment fails the check and names the path."""
+    (tmp_path / "clean.py").write_text("x = 1\n", encoding="utf-8")
+    monkeypatch.setenv(
+        "SCB_CHECK_EXTRA_SLOP_RULES",
+        str(tmp_path / "missing.yaml"),
+    )
+
+    result = CliRunner().invoke(main, ["check", str(tmp_path)])
+
+    assert result.exit_code == 2
+    assert "missing.yaml" in result.output
 
 
 def test_check_report_skips_bad_files(

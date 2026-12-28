@@ -24,11 +24,13 @@ def run_sg(files: tuple[Path, ...], rules_path: Path) -> tuple[AstGrepHit, ...]:
 
     A global ``sg`` executable is tried first; package-managed executables
     next to the current Python interpreter are retried if global ``sg`` is
-    missing or fails. Returns an empty tuple — never raises — when no
-    binary succeeds, subprocess execution fails, all exits are non-zero,
-    or the JSON payload is unparseable. A missing binary is treated as a
-    hard failure, so scb-check still produces clone and erosion numbers.
-    Line and column numbers in the returned hits are 1-indexed.
+    missing or fails. Returns an empty tuple when no binary can be started
+    or the JSON payload is unparseable, so scb-check still produces clone and
+    erosion numbers. Line and column numbers in the returned hits are
+    1-indexed.
+
+    Raises ``ValueError`` when ast-grep starts but rejects the rules. One bad
+    rule makes it skip every rule, which would otherwise look like a clean run.
     """
     commands = _commands(files, rules_path)
     last_failure: subprocess.CompletedProcess[str] | OSError | None = None
@@ -43,8 +45,14 @@ def run_sg(files: tuple[Path, ...], rules_path: Path) -> tuple[AstGrepHit, ...]:
 
         last_failure = result
 
-    if last_failure is not None:
-        _log_run_failure(last_failure)
+    if isinstance(last_failure, OSError):
+        logger.warning("failed to execute ast-grep", error=str(last_failure))
+    elif last_failure is not None:
+        raise ValueError(
+            "ast-grep could not run the rules. Check any file named in "
+            "SCB_CHECK_EXTRA_SLOP_RULES.\n"
+            f"ast-grep exited {last_failure.returncode}: {last_failure.stderr.strip()}",
+        )
 
     return ()
 
@@ -111,18 +119,6 @@ def _run_command(
         )
     except OSError as exc:
         return exc
-
-
-def _log_run_failure(failure: subprocess.CompletedProcess[str] | OSError) -> None:
-    if isinstance(failure, OSError):
-        logger.warning("failed to execute ast-grep", error=str(failure))
-        return
-
-    logger.warning(
-        "ast-grep returned non-zero",
-        returncode=failure.returncode,
-        stderr=failure.stderr.strip(),
-    )
 
 
 def _parse_hits(stdout: str) -> tuple[AstGrepHit, ...]:
